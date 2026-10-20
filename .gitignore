@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Python tooling
+.pytest_cache/
+.mypy_cache/
+.numba_cache/
+
+# Generated files
+build/
+dist/
+*.exe
+*.spec
+*.log
+
+# Local configuration
+.env
+.env.*
+
+# Generated benchmark outputs
+results/*
+!results/.gitkeep
+
+# Operating system
+.DS_Store
+Thumbs.db
