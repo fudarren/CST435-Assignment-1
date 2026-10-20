@@ -30,9 +30,7 @@ efficiency, and scalability analysis.
 ## Project Structure
 
 - datasets/: Dataset documentation and CSV inputs
-- src/: Main KNN implementations
 - notebooks/: Development notebooks
-- tests/: Correctness tests
 - benchmarks/: Performance testing scripts
 - results/: Experimental results and graphs
 - report/: Assignment report
