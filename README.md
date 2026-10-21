@@ -73,7 +73,13 @@ Each CSV contains the features and the `diabetes` target: `0` for no diabetes an
 
 The notebook and script load the prepared train/test files without splitting them again. Numeric features use `StandardScaler`, and categorical features use one-hot encoding. Both transformations are fitted on training data and applied to test data.
 
-The classifier uses five neighbors, brute-force Euclidean distance, uniform voting, `n_jobs=1`, and a native thread limit of one. `LOKY_MAX_CPU_COUNT=1` avoids Joblib's physical-core detection warning on Windows. This runner accepts dataset selection only; it does not accept a thread-count option.
+Both the notebook and script define their own `KNN` class directly, with custom `fit` and `predict` methods. They do not use `KNeighborsClassifier`.
+
+- `fit` validates and stores the training features and labels.
+- `predict` processes one test record at a time, calculates squared Euclidean distances to all training records, selects the five nearest neighbors, and predicts by majority vote.
+- Equal distances prefer earlier training rows; equal vote counts prefer the smallest class label. Squared distances preserve Euclidean neighbor ordering.
+
+NumPy provides array arithmetic. Scikit-learn is used for preprocessing and accuracy calculation. Native numerical threads are limited to one. The runner accepts dataset selection only.
 
 For the interactive workflow, open `notebooks/sequential_knn.ipynb`, set `DATASET_SIZE` to `"small"`, `"medium"`, or `"large"`, and run the cells in order.
 
@@ -83,7 +89,7 @@ Example output for the small dataset (time varies):
 Total Predictions made: 3,000
 Correct Predictions made: 2,862
 Accuracy: 95.40%
-Execution time (prediction only): 0.120362 seconds
+Execution time (prediction only): 0.465386 seconds
 All predictions saved to: ...\results\sequential_predictions.csv
 ```
 
@@ -116,7 +122,7 @@ sequential_knn.ipynb -> sequential_knn.py -> sequential_knn.exe
 
 4. Copy the six training/test CSVs into `dist/sequential_knn/datasets/`. Share the whole `dist/sequential_knn/` folder, including `_internal/`.
 
-Rebuild the executable whenever the Python script changes.
+Keep the notebook and script implementations consistent, and rebuild the executable whenever the Python script changes. Existing executables must be rebuilt to use the custom KNN implementation.
 
 ## Instructions for Member 4
 

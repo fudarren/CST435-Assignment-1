@@ -1,27 +1,88 @@
 """Run sequential KNN on the exported diabetes training and test datasets.
 
-Example: python notebooks/sequential_knn.py --dataset small
+Example: python src/sequential_knn.py --dataset small
 Execution time measures prediction only, after a one-row warm-up.
 """
 
 import argparse
-import os
 from pathlib import Path
 from time import perf_counter
 
-# Avoid Joblib's physical-core detection for this sequential implementation.
-os.environ["LOKY_MAX_CPU_COUNT"] = "1"
-
+import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.metrics import accuracy_score
-from sklearn.neighbors import KNeighborsClassifier
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from threadpoolctl import threadpool_limits
 
 
 TARGET_COLUMN = "diabetes"
 N_NEIGHBORS = 5
+
+
+class KNN:
+    """Brute-force Euclidean KNN with uniform majority voting.
+
+    Equal distances prefer the earlier training row. Equal vote counts prefer
+    the smallest class label. Squared Euclidean distance avoids an unnecessary
+    square root and gives exactly the same neighbor ordering.
+    """
+
+    def __init__(self, n_neighbors=5):
+        if isinstance(n_neighbors, bool) or not isinstance(n_neighbors, (int, np.integer)):
+            raise ValueError("n_neighbors must be a positive integer.")
+        if n_neighbors < 1:
+            raise ValueError("n_neighbors must be a positive integer.")
+        self.n_neighbors = n_neighbors
+
+    @staticmethod
+    def _validate_features(X):
+        X = np.asarray(X, dtype=float)
+        if X.ndim != 2 or X.shape[1] == 0:
+            raise ValueError("Features must be a 2D array with at least one column.")
+        if not np.isfinite(X).all():
+            raise ValueError("Features must contain only finite numbers.")
+        return X
+
+    def fit(self, X, y):
+        """Validate and retain training observations; KNN learns no weights."""
+        X = self._validate_features(X)
+        y = np.asarray(y)
+        if y.ndim != 1 or len(y) != len(X):
+            raise ValueError("Provide one label per training row.")
+        if len(X) < self.n_neighbors:
+            raise ValueError("n_neighbors cannot exceed the number of training rows.")
+        classes, encoded_labels = np.unique(y, return_inverse=True)
+        self.X_train_ = X.copy()
+        self.classes_ = classes
+        self.encoded_labels_ = encoded_labels
+        return self
+
+    def predict(self, X):
+        """Compute neighbors and votes sequentially, one test row at a time."""
+        if not hasattr(self, "X_train_"):
+            raise RuntimeError("Call fit before predict.")
+        X = self._validate_features(X)
+        if X.shape[1] != self.X_train_.shape[1]:
+            raise ValueError("Training and test feature counts must match.")
+
+        predictions = np.empty(len(X), dtype=self.classes_.dtype)
+        for row_index, sample in enumerate(X):
+            differences = self.X_train_ - sample
+            squared_distances = np.einsum("ij,ij->i", differences, differences)
+
+            # Find the kth distance without sorting every training observation.
+            cutoff = np.partition(squared_distances, self.n_neighbors - 1)[self.n_neighbors - 1]
+            closer = np.flatnonzero(squared_distances < cutoff)
+            tied = np.flatnonzero(squared_distances == cutoff)
+            remaining = self.n_neighbors - len(closer)
+            neighbors = np.concatenate((closer, tied[:remaining]))
+
+            votes = np.bincount(
+                self.encoded_labels_[neighbors], minlength=len(self.classes_)
+            )
+            predictions[row_index] = self.classes_[np.argmax(votes)]
+        return predictions
 
 
 def parse_arguments():
@@ -83,14 +144,8 @@ def prepare_features(train_data, test_data):
 
 
 def train_model(X_train, y_train):
-    """Train KNN with five neighbors and a single worker."""
-    model = KNeighborsClassifier(
-        n_neighbors=N_NEIGHBORS,
-        algorithm="brute",
-        metric="euclidean",
-        weights="uniform",
-        n_jobs=1,
-    )
+    """Store training observations in the custom five-neighbor model."""
+    model = KNN(n_neighbors=N_NEIGHBORS)
     with threadpool_limits(limits=1):
         model.fit(X_train, y_train)
     return model
