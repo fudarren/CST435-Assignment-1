@@ -1,7 +1,9 @@
 numpy
+numba>=0.61
 pandas
 scikit-learn
 joblib
+threadpoolctl
 matplotlib
 jupyter
 pytest
