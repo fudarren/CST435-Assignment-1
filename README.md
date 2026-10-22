@@ -1,6 +1,6 @@
 # CST435 - Sequential and Parallel KNN
 
-This project compares sequential and parallel K-Nearest Neighbors (KNN) classification using the diabetes prediction dataset. The sequential implementation is available as a notebook, a command-line Python script, and a Windows executable that can be built locally. The parallel script implements its own KNN prediction kernel with Numba and an explicit parallel loop. Formal performance evaluation is planned work.
+This project compares sequential and parallel K-Nearest Neighbors (KNN) classification using the diabetes prediction dataset. The sequential implementation is available as a notebook and a command-line Python script. The parallel script implements its own KNN prediction kernel with Numba and an explicit parallel loop. Formal performance evaluation is planned work.
 
 ## Team responsibilities
 
@@ -85,6 +85,16 @@ Both the notebook and script define their own `KNN` class directly, with custom 
 NumPy provides array arithmetic. Scikit-learn is used for preprocessing and accuracy calculation. Native numerical threads are limited to one. The runner accepts dataset selection only.
 
 For the interactive workflow, open `notebooks/sequential_knn.ipynb`, set `DATASET_SIZE` to `"small"`, `"medium"`, or `"large"`, and run the cells in order.
+
+For the command-line workflow, run the script with the Python executable from the virtual environment:
+
+```powershell
+.\.venv\Scripts\python.exe src/sequential_knn.py --dataset small
+.\.venv\Scripts\python.exe src/sequential_knn.py --dataset medium
+.\.venv\Scripts\python.exe src/sequential_knn.py --dataset large
+```
+
+Run these commands from the repository root. The dataset option defaults to `small` when it is omitted.
 
 Example output for the small dataset (time varies):
 
@@ -181,55 +191,33 @@ The standard-library test runner needs no pytest installation. Tests cover label
 
 References: [Numba parallel execution](https://numba.readthedocs.io/en/stable/user/parallel.html), [Numba threading layers and worker counts](https://numba.readthedocs.io/en/stable/user/threading-layer.html), and [Numba NumPy support](https://numba.readthedocs.io/en/stable/reference/numpysupported.html).
 
-## Build the Windows executable
-
-```text
-sequential_knn.ipynb -> sequential_knn.py -> sequential_knn.exe
-```
-
-1. Export the notebook to Python:
-
-   ```powershell
-   python -m nbconvert --to python notebooks/sequential_knn.ipynb
-   ```
-
-2. Organise the exported script, add dataset selection and prediction timing, and save it as `src/sequential_knn.py`. The repository already includes this prepared script.
-3. Package the script using PyInstaller:
-
-   ```powershell
-   python -m PyInstaller --clean --onedir --name sequential_knn src/sequential_knn.py
-   ```
-
-4. Copy the six training/test CSVs into `dist/sequential_knn/datasets/`. Share the whole `dist/sequential_knn/` folder, including `_internal/`.
-
-Keep the notebook and script implementations consistent, and rebuild the executable whenever the Python script changes. Existing executables must be rebuilt to use the custom KNN implementation.
-
 ## Instructions for Handsome Junxian
 
-### Sequential executable
-
-Copy the **entire** `dist/sequential_knn/` folder to the Windows computer used for benchmarking. Keep `sequential_knn.exe`, `_internal/`, and `datasets/` together. Python is not required on that computer.
-
-Open PowerShell in the copied folder and run:
-
-```powershell
-.\sequential_knn.exe --dataset small
-.\sequential_knn.exe --dataset medium
-.\sequential_knn.exe --dataset large
-```
-
-Run from this folder because dataset lookup starts at the terminal's working directory. The program creates a `results/` folder for its prediction CSV. Record total predictions, correct predictions, accuracy, and prediction execution time for each dataset and run.
-
-### Parallel setup
-
-Open PowerShell in the project root and pull the latest code from `main`:
+Open PowerShell in the project root, switch to main, and pull the latest code before running any experiments:
 
 ```powershell
 git switch main
 git pull origin main
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+Create the local virtual environment and install the project requirements:
+
+```powershell
+python -m venv .venv
+./.venv/Scripts/python.exe -m pip install -r requirements.txt
+```
+
+### Sequential comparison
+
+Run the original sequential script with the same environment and input CSVs:
+
+```powershell
+./.venv/Scripts/python.exe src/sequential_knn.py --dataset small
+./.venv/Scripts/python.exe src/sequential_knn.py --dataset medium
+./.venv/Scripts/python.exe src/sequential_knn.py --dataset large
+```
+
+Record the prediction execution time, accuracy, and generated output for each dataset.
 
 ### Parallel verification and timing
 
@@ -255,15 +243,5 @@ Benchmark small, medium, and large with supported thread counts of 1, 2, 4, and 
 Repeat each configuration and report median prediction times. Record accuracy, thread count, backend, and Python/dependency versions. Run experiments one at a time on the same computer.
 
 Predictions are saved to `results/parallel_<dataset>_<threads>t_predictions.csv` and overwritten on repeat runs. Record console timings separately.
-
-### Sequential comparison in the same environment
-
-Run the original sequential script using the same environment and input CSVs:
-
-```powershell
-.\.venv\Scripts\python.exe src/sequential_knn.py --dataset small
-.\.venv\Scripts\python.exe src/sequential_knn.py --dataset medium
-.\.venv\Scripts\python.exe src/sequential_knn.py --dataset large
-```
 
 Report the original NumPy baseline and the serial-JIT baseline from `--compiled-baseline` separately.
