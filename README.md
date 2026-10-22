@@ -206,6 +206,8 @@ Keep the notebook and script implementations consistent, and rebuild the executa
 
 ## Instructions for Handsome Junxian
 
+### Sequential executable
+
 Copy the **entire** `dist/sequential_knn/` folder to the Windows computer used for benchmarking. Keep `sequential_knn.exe`, `_internal/`, and `datasets/` together. Python is not required on that computer.
 
 Open PowerShell in the copied folder and run:
@@ -217,3 +219,51 @@ Open PowerShell in the copied folder and run:
 ```
 
 Run from this folder because dataset lookup starts at the terminal's working directory. The program creates a `results/` folder for its prediction CSV. Record total predictions, correct predictions, accuracy, and prediction execution time for each dataset and run.
+
+### Parallel setup
+
+Open PowerShell in the project root and pull the latest code from `main`:
+
+```powershell
+git switch main
+git pull origin main
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### Parallel verification and timing
+
+Verify predictions against both sequential implementations:
+
+```powershell
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 4 --verify --compiled-baseline
+```
+
+Use only thread counts supported by the computer. JIT compilation is excluded from prediction timing.
+
+Benchmark small, medium, and large with supported thread counts of 1, 2, 4, and 8. Example runs:
+
+```powershell
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 1 --compiled-baseline
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 2 --compiled-baseline
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 4 --compiled-baseline
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 8 --compiled-baseline
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset medium --threads 4 --compiled-baseline
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset large --threads 4 --compiled-baseline
+```
+
+Repeat each configuration and report median prediction times. Record accuracy, thread count, backend, and Python/dependency versions. Run experiments one at a time on the same computer.
+
+Predictions are saved to `results/parallel_<dataset>_<threads>t_predictions.csv` and overwritten on repeat runs. Record console timings separately.
+
+### Sequential comparison in the same environment
+
+Run the original sequential script using the same environment and input CSVs:
+
+```powershell
+.\.venv\Scripts\python.exe src/sequential_knn.py --dataset small
+.\.venv\Scripts\python.exe src/sequential_knn.py --dataset medium
+.\.venv\Scripts\python.exe src/sequential_knn.py --dataset large
+```
+
+Report the original NumPy baseline and the serial-JIT baseline from `--compiled-baseline` separately.
