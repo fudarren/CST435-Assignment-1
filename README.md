@@ -21,7 +21,7 @@ CST435-Assignment-1/
 |   `-- sequential_knn.ipynb        # Interactive sequential KNN workflow
 |-- src/
 |   |-- sequential_knn.py          # Custom single-threaded KNN baseline
-|   `-- parallel_knn.py            # Custom Numba prange KNN and serial-JIT baseline
+|   `-- parallel_knn.py            # Custom parallel KNN with original sequential timing
 |-- tests/
 |   `-- test_numba_knn.py           # Correctness, tie-breaking, and thread-control tests
 |-- benchmarks/                    # Benchmarking scripts
@@ -120,7 +120,6 @@ Install the updated requirements in the same environment used for sequential run
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe src/sequential_knn.py --dataset small
 .\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 4 --verify --compiled-baseline
 ```
 
@@ -128,12 +127,14 @@ Use the Python executable for your environment if it is not `.venv`. The impleme
 
 ### Input, output, and options
 
+Every parallel run also calls the original `train_model` and `predict_and_time` functions from `src/sequential_knn.py` using the same prepared data. It prints the original sequential prediction time, parallel prediction time, speedup, and efficiency. No manually copied timing is needed.
+
 - `--dataset small|medium|large`: loads the exact same exported CSV pairs as the sequential runner. The default is `small`.
 - `--threads N`: selects a positive worker count up to Numba's initialized thread-pool maximum. The default is that maximum. Start with 1, 2, 4, and 8 on a four-core/eight-logical-processor machine.
-- `--verify`: checks every label against the teammate's custom sequential `KNN`. Verification runs outside parallel timing and raises an error before export on any mismatch. Full verification can take appreciable time on the large dataset.
-- `--compiled-baseline`: additionally times the identical Numba kernel compiled without parallelism, checks output equality, and prints `serial-JIT time / parallel-JIT time`.
+- `--verify`: checks every label against the already measured original sequential predictions. It does not repeat the sequential measurement. The check runs outside parallel timing and raises an error before export on any mismatch.
+- `--compiled-baseline`: additionally times the identical Numba kernel compiled without parallelism, checks output equality, and prints a separately labelled thread-only speedup. This is not the main assignment baseline.
 
-The output includes the actual Numba threading backend, requested worker count, prediction count, correct count, accuracy, and prediction execution time. CSV output uses the same three columns as sequential output: `source_row_index`, `actual_diabetes`, and `predicted_diabetes`. Files are named `results/parallel_<dataset>_<threads>t_predictions.csv`, so they do not overwrite `results/sequential_predictions.csv`. A repeated dataset/thread combination overwrites its own parallel CSV.
+The output also includes the actual Numba threading backend, requested worker count, prediction count, correct count, and accuracy. CSV output uses the same three columns as sequential output: `source_row_index`, `actual_diabetes`, and `predicted_diabetes`. Files are named `results/parallel_<dataset>_<threads>t_predictions.csv`, so they do not overwrite `results/sequential_predictions.csv`. A repeated dataset/thread combination overwrites its own parallel CSV.
 
 ### Work distribution and synchronization
 
@@ -145,8 +146,9 @@ The outer query loop uses `prange` and is compiled with `njit(parallel=True)`. E
 
 ```mermaid
 flowchart TD
-   A[Same training and test CSVs] --> B[Shared preprocessing and fit validation]
-   B --> C[One-row warm-up: JIT compilation outside timer]
+   A[Same training and test CSVs] --> B[Shared preprocessing]
+   B --> S[Fit, warm up, and time the original sequential model]
+   S --> C[Parallel fit and one-row JIT warm-up outside timer]
    C --> D[Start prediction timer]
    D --> E[Custom prange loop distributes test rows]
    E --> F[Worker 1: private distances, neighbor selection, votes]
@@ -157,7 +159,7 @@ flowchart TD
    H --> I
    I --> R[Recheck flagged queries with the original NumPy calculation]
    R --> J[Stop timer]
-   J --> K[Optional comparisons, accuracy, and CSV export]
+   J --> K[Report baseline time, speedup, efficiency, accuracy, and CSV]
 ```
 
 Worker counts use Numba's `set_num_threads`, with the previous count restored on success or failure. BLAS is held at one thread during timed runs to avoid nested numerical parallelism. `OMP_NUM_THREADS` is not the control for the Numba worker count. If `NUMBA_NUM_THREADS` is set before Python starts, it caps the pool size and therefore the values accepted by `--threads`.
@@ -177,7 +179,9 @@ Both runners perform a one-row warm-up and measure only the full prediction call
 
 The timed prediction call includes any ambiguous-query recalculation. This recalculation is sequential and can limit speedup on inputs with many distance ties. It is separate from the optional `--verify` check of the entire test set, which remains outside timing.
 
-Report the teammate's NumPy sequential implementation and the serial-JIT baseline separately. Comparing NumPy sequential time to Numba parallel time includes compilation-related execution improvements as well as parallelism. Use `--compiled-baseline` to isolate multithreading speedup from the same compiled algorithm. For each baseline, compute `speedup = baseline_time / parallel_time` and `efficiency = speedup / threads`, stating the baseline explicitly.
+The main assignment results use `speedup = original_sequential_time / parallel_time` and `efficiency = speedup / threads`. Efficiency is printed as a percentage. If parallel prediction time is zero, both ratios are reported as unavailable.
+
+The original baseline is measured on every run, including runs without `--verify`. Comparing the original NumPy implementation with the Numba parallel version includes compiled execution improvements as well as threading. `--compiled-baseline` provides a separate thread-only comparison and does not replace the original baseline.
 
 Member 4 should repeat all dataset/thread combinations on the same machine and environment, retain raw measurements, and use a consistent aggregate such as the median. Verify correctness first, then omit `--verify` for repeated timing. `benchmarks/benchmark.py` remains reserved for the evaluation workflow.
 
@@ -187,7 +191,7 @@ Member 4 should repeat all dataset/thread combinations on the same machine and e
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-The standard-library test runner needs no pytest installation. Tests cover label equality, distance and voting ties, near-tied floating-point distances, selective reference checks, duplicate rows, empty queries, array layouts, invalid inputs, worker limits, thread restoration, warm-up timing, and CSV format.
+The standard-library test runner needs no pytest installation. Tests cover label equality, distance and voting ties, near-tied floating-point distances, selective reference checks, duplicate rows, empty queries, array layouts, invalid inputs, worker limits, thread restoration, warm-up timing, CSV format, original-baseline speedup and efficiency, verification reuse, and zero-time handling.
 
 References: [Numba parallel execution](https://numba.readthedocs.io/en/stable/user/parallel.html), [Numba threading layers and worker counts](https://numba.readthedocs.io/en/stable/user/threading-layer.html), and [Numba NumPy support](https://numba.readthedocs.io/en/stable/reference/numpysupported.html).
 
@@ -221,7 +225,7 @@ Record the prediction execution time, accuracy, and generated output for each da
 
 ### Parallel verification and timing
 
-Verify predictions against both sequential implementations:
+Each parallel run measures the original sequential baseline and reports speedup and efficiency automatically. Verify predictions against both sequential implementations with:
 
 ```powershell
 .\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 4 --verify --compiled-baseline
@@ -232,16 +236,16 @@ Use only thread counts supported by the computer. JIT compilation is excluded fr
 Benchmark small, medium, and large with supported thread counts of 1, 2, 4, and 8. Example runs:
 
 ```powershell
-.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 1 --compiled-baseline
-.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 2 --compiled-baseline
-.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 4 --compiled-baseline
-.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 8 --compiled-baseline
-.\.venv\Scripts\python.exe src/parallel_knn.py --dataset medium --threads 4 --compiled-baseline
-.\.venv\Scripts\python.exe src/parallel_knn.py --dataset large --threads 4 --compiled-baseline
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 1
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 2
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 4
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset small --threads 8
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset medium --threads 4
+.\.venv\Scripts\python.exe src/parallel_knn.py --dataset large --threads 4
 ```
 
-Repeat each configuration and report median prediction times. Record accuracy, thread count, backend, and Python/dependency versions. Run experiments one at a time on the same computer.
+Repeat each configuration and retain both prediction times, the reported speedup, and efficiency. Use a consistent aggregate such as the median. Record accuracy, thread count, backend, and Python/dependency versions. Run experiments one at a time on the same computer.
 
 Predictions are saved to `results/parallel_<dataset>_<threads>t_predictions.csv` and overwritten on repeat runs. Record console timings separately.
 
-Report the original NumPy baseline and the serial-JIT baseline from `--compiled-baseline` separately.
+Use `Speedup (original sequential / parallel)` and `Efficiency (speedup / threads)` for the main assignment results. Keep any additional serial-JIT comparison from `--compiled-baseline` separate.
