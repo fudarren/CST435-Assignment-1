@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
@@ -209,6 +209,100 @@ class NumbaKNNTests(unittest.TestCase):
             self.assertIn("Correct Predictions made: 2", output.getvalue())
             self.assertIn("0.123456 seconds", output.getvalue())
             self.assertFalse((root / "results" / "sequential_predictions.csv").exists())
+
+
+class ParallelRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.arguments = parallel_knn.parse_arguments([
+            "--threads", str(min(4, config.NUMBA_NUM_THREADS))
+        ])
+        self.features = np.zeros((5, 1))
+        self.queries = np.zeros((2, 1))
+        self.labels = np.array([0, 0, 1, 1, 1])
+        self.predictions = np.array([0, 1])
+        self.targets = pd.Series(self.predictions)
+        self.root = Path("unused-project-root")
+        self.mocks = {
+            "parse_arguments": Mock(return_value=self.arguments),
+            "load_datasets": Mock(return_value=(self.root, None, None)),
+            "prepare_features": Mock(return_value=(
+                self.features, self.queries, self.labels, self.targets
+            )),
+            "train_model": Mock(),
+            "ParallelKNN": Mock(),
+            "predict_sequential_and_time": Mock(return_value=(self.predictions, 8.0)),
+            "predict_and_time": Mock(return_value=(self.predictions, 2.0)),
+            "report_results": Mock(),
+        }
+        self.output = io.StringIO()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.multiple(parallel_knn, **self.mocks))
+        stack.enter_context(contextlib.redirect_stdout(self.output))
+
+    def test_default_run_reports_original_sequential_speedup_and_efficiency(self):
+        parallel_knn.main()
+        self.mocks["train_model"].assert_called_once_with(self.features, self.labels)
+        self.mocks["predict_sequential_and_time"].assert_called_once_with(
+            self.mocks["train_model"].return_value, self.queries
+        )
+        self.mocks["predict_and_time"].assert_called_once_with(
+            self.mocks["ParallelKNN"].return_value.fit.return_value, self.queries
+        )
+        output = self.output.getvalue()
+        self.assertIn("Original sequential prediction time: 8.000000 seconds", output)
+        self.assertIn("Speedup (original sequential / parallel): 4.000x", output)
+        efficiency = 4.0 / self.arguments.threads
+        self.assertIn(f"Efficiency (speedup / threads): {efficiency:.2%}", output)
+        self.assertNotIn("Serial-JIT prediction time", output)
+        self.mocks["report_results"].assert_called_once_with(
+            self.root, self.targets, self.predictions, 2.0, "small", self.arguments.threads
+        )
+
+    def test_verification_reuses_the_original_sequential_measurement(self):
+        self.arguments.verify = True
+        parallel_knn.main()
+        self.mocks["predict_sequential_and_time"].assert_called_once()
+        self.assertIn("Sequential prediction check: PASS", self.output.getvalue())
+
+    def test_verification_mismatch_stops_before_export(self):
+        self.arguments.verify = True
+        self.mocks["predict_and_time"].return_value = (np.array([1, 1]), 2.0)
+        with self.assertRaisesRegex(RuntimeError, "differ from sequential on 1 rows"):
+            parallel_knn.main()
+        self.mocks["report_results"].assert_not_called()
+
+    def test_serial_jit_is_reported_separately_from_the_original_baseline(self):
+        self.arguments.compiled_baseline = True
+        self.mocks["predict_and_time"].side_effect = [
+            (self.predictions, 2.0), (self.predictions, 4.0)
+        ]
+        parallel_knn.main()
+        self.mocks["predict_sequential_and_time"].assert_called_once()
+        self.assertEqual(self.mocks["predict_and_time"].call_count, 2)
+        self.assertTrue(self.mocks["predict_and_time"].call_args.kwargs["compiled_serial"])
+        output = self.output.getvalue()
+        self.assertIn("Speedup (original sequential / parallel): 4.000x", output)
+        self.assertIn("Serial-JIT prediction time: 4.000000 seconds", output)
+        self.assertIn("Thread-only speedup (serial-JIT / parallel-JIT): 2.000x", output)
+
+    def test_serial_jit_mismatch_stops_before_export(self):
+        self.arguments.compiled_baseline = True
+        self.mocks["predict_and_time"].side_effect = [
+            (self.predictions, 2.0), (np.array([1, 1]), 4.0)
+        ]
+        with self.assertRaisesRegex(RuntimeError, "differ from the serial-JIT kernel"):
+            parallel_knn.main()
+        self.mocks["report_results"].assert_not_called()
+
+    def test_zero_parallel_time_reports_unavailable_ratios(self):
+        self.mocks["predict_and_time"].return_value = (self.predictions, 0.0)
+        parallel_knn.main()
+        output = self.output.getvalue()
+        self.assertIn("Original sequential prediction time: 8.000000 seconds", output)
+        self.assertIn("Speedup (original sequential / parallel): N/A", output)
+        self.assertIn("Efficiency (speedup / threads): N/A", output)
+        self.mocks["report_results"].assert_called_once()
 
 
 if __name__ == "__main__":

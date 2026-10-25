@@ -1,6 +1,7 @@
 """Run custom Numba-parallel KNN on the existing exported train/test pairs.
 
 Example: python src/parallel_knn.py --dataset small --threads 4 --verify
+Speedup and efficiency use the original sequential KNN prediction time.
 JIT compilation and one-row warm-up are excluded from prediction timing.
 """
 
@@ -188,15 +189,23 @@ def main():
     args = parse_arguments()
     project_root, train_data, test_data = load_datasets(args.dataset)
     X_train, X_test, y_train, y_test = prepare_features(train_data, test_data)
+    sequential_model = train_model(X_train, y_train)
+    reference, sequential_time = predict_sequential_and_time(sequential_model, X_test)
     model = ParallelKNN(n_threads=args.threads).fit(X_train, y_train)
     predictions, execution_time = predict_and_time(model, X_test)
     if args.verify:
-        sequential_model = train_model(X_train, y_train)
-        reference, _ = predict_sequential_and_time(sequential_model, X_test)
         if not np.array_equal(predictions, reference):
             mismatches = np.count_nonzero(predictions != reference)
             raise RuntimeError(f"Parallel predictions differ from sequential on {mismatches} rows.")
         print("Sequential prediction check: PASS (all predictions identical)")
+    print(f"Original sequential prediction time: {sequential_time:.6f} seconds")
+    if execution_time > 0:
+        speedup = sequential_time / execution_time
+        print(f"Speedup (original sequential / parallel): {speedup:.3f}x")
+        print(f"Efficiency (speedup / threads): {speedup / args.threads:.2%}")
+    else:
+        print("Speedup (original sequential / parallel): N/A (parallel prediction time is zero)")
+        print("Efficiency (speedup / threads): N/A")
     if args.compiled_baseline:
         serial_predictions, serial_time = predict_and_time(model, X_test, compiled_serial=True)
         if not np.array_equal(predictions, serial_predictions):
